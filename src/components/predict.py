@@ -1,3 +1,25 @@
+"""
+predict.py
+
+Builds August features, loads trained models, generates predictions,
+evaluates against ground-truth targets, and produces evaluation plots
+for the August holdout set.
+
+Functions
+
+build_test_features      : combines raw training + August transactions, runs full
+                           feature pipeline, filters to August, saves to disk
+save_test_features       : saves the August feature matrix to CSV
+load_models              : loads the three best joblib models from disk
+predict                  : generates income, expense, and net_positive predictions
+                           for August using only lag features (to ensure no leakage)
+compute_august_metrics   : evaluates predictions against August ground-truth targets
+plot_august_income       : predicted vs actual and residual plot for August income
+plot_august_expenses     : predicted vs actual and residual plot for August expenses
+plot_august_net_positive : ROC curve, PR curve, and threshold analysis for August
+plot_august_evaluation   : runs all three August evaluation plots in sequence
+
+"""
 import os
 import joblib
 import numpy as np
@@ -60,8 +82,8 @@ def build_test_features(config: dict) -> pd.DataFrame:
     print(f"   August:   {len(aug_raw):,} transactions, "
           f"{aug_raw['user_id'].nunique():,} users  ({aug_csv})")
 
-    # ── 3. Concatenate (Feb–Aug) ──────────────────────────────────────────────
-    combined = pd.concat([train_raw, aug_raw], ignore_index=True)
+    # ── 3. Concatenate (Feb–Aug) ────────────────────────────────────────────── 
+    combined = pd.concat([train_raw, aug_raw], ignore_index=True) # this is done to create lagged features for august
     print(f"   Combined: {len(combined):,} transactions, "
           f"{combined['user_id'].nunique():,} users")
 
@@ -103,10 +125,10 @@ def save_test_features(aug_features: pd.DataFrame, config: dict) -> None:
 
 def load_models(config: dict) -> dict:
     """
-    Loads the best trained models from the models directory.
+    Loads the best trained models (trained on feb-july) from the models directory.
 
     Expects:
-      {model_dir}/best_income_model.joblib
+      {model_dir}/best_income_model.joblib 
       {model_dir}/best_expenses_model.joblib
       {model_dir}/best_net_positive_model.joblib
 
@@ -152,7 +174,7 @@ def predict(aug_features: pd.DataFrame, models: dict, config: dict) -> pd.DataFr
           pred_log_expenses, pred_expenses,
           pred_net_positive_prob, pred_net_positive
     """
-    feats = config["training"]["tree_features"]
+    feats = [list(f.keys())[0] for f in config["training"]["tree_features"]]
     X     = aug_features[feats]
     out   = aug_features[["user_id"]].copy()
 
@@ -223,10 +245,10 @@ def compute_august_metrics(aug_features: pd.DataFrame,
     print("\n── August Evaluation Results ───────────────────────────────────")
     m = metrics["income"]
     print(f"\n  Income:       Spearman_r={m['Spearman_r']}  "
-          f"RMSE={m['RMSE']}  MAPE%={m['MAPE%']}")
+          )
     m = metrics["expenses"]
     print(f"  Expenses:     Spearman_r={m['Spearman_r']}  "
-          f"RMSE={m['RMSE']}  MAPE%={m['MAPE%']}")
+          )
     m = metrics["net_positive"]
     print(f"  net_positive: AUC-ROC={m['AUC_ROC']}  F1={m['F1']}  "
           f"Precision={m['Precision']}  Recall={m['Recall']}")
@@ -315,11 +337,34 @@ def plot_august_expenses(aug_features: pd.DataFrame,
     _save_fig(fig, os.path.join(out_dir, "august_expenses_evaluation.png"), dpi)
 
 
+def _plot_threshold_analysis(ax, y_true, y_prob, color, label):
+    """
+    Plots Precision, Recall, F1 vs threshold on ax.
+    Adds vertical dashed lines at 0.5, 0.7, 0.8.
+    """
+    from sklearn.metrics import precision_score, recall_score, f1_score
+    thresholds = np.linspace(0.01, 0.99, 200)
+    precisions, recalls, f1s = [], [], []
+    for t in thresholds:
+        y_pred = (y_prob >= t).astype(int)
+        precisions.append(precision_score(y_true, y_pred, zero_division=0))
+        recalls.append(recall_score(y_true, y_pred, zero_division=0))
+        f1s.append(f1_score(y_true, y_pred, zero_division=0))
+
+    ax.plot(thresholds, precisions, color=color,  linestyle="-",  label=f"Precision ({label})")
+    ax.plot(thresholds, recalls,    color=color,  linestyle="--", label=f"Recall ({label})")
+    ax.plot(thresholds, f1s,        color=color,  linestyle=":",  label=f"F1 ({label})")
+
+    for t, tc in [(0.5, "grey"), (0.7, "orange"), (0.8, "red")]:
+        ax.axvline(t, color=tc, lw=1, linestyle="--", alpha=0.7, label=f"t={t}")
+
+
 def plot_august_net_positive(aug_features: pd.DataFrame,
                               predictions: pd.DataFrame,
                               config: dict) -> None:
     """
-    ROC and Precision-Recall curves for August net_positive.
+    ROC curve, PR curve, and threshold analysis for August net_positive.
+    Threshold analysis shows Precision / Recall / F1 at t=0.5, 0.7, 0.8.
     Saved to: {output_dir}/august_net_positive_evaluation.png
     """
     ev      = config.get("evaluation", {})
@@ -333,23 +378,29 @@ def plot_august_net_positive(aug_features: pd.DataFrame,
     fpr, tpr, _   = roc_curve(y_true, y_prob)
     prec, rec, _  = precision_recall_curve(y_true, y_prob)
 
-    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
     fig.suptitle("net_positive — August (test set)", fontsize=13)
 
-    axes[0].plot(fpr, tpr, color="teal",
-                 label=f"AUC={m['AUC_ROC']:.3f}")
+    axes[0].plot(fpr, tpr, color="teal", label=f"AUC={m['AUC_ROC']:.3f}")
     axes[0].plot([0, 1], [0, 1], "k--", lw=1)
     axes[0].set_title("ROC Curve", fontsize=11)
     axes[0].set_xlabel("FPR")
     axes[0].set_ylabel("TPR")
     axes[0].legend(fontsize=9)
 
-    axes[1].plot(rec, prec, color="teal",
-                 label=f"AP={m['AUC_PR']:.3f}")
+    axes[1].plot(rec, prec, color="teal", label=f"AP={m['AUC_PR']:.3f}")
     axes[1].set_title("PR Curve", fontsize=11)
     axes[1].set_xlabel("Recall")
     axes[1].set_ylabel("Precision")
     axes[1].legend(fontsize=9)
+
+    _plot_threshold_analysis(axes[2], y_true, y_prob, "teal", "best model")
+    axes[2].set_title("Precision / Recall / F1 vs Threshold", fontsize=11)
+    axes[2].set_xlabel("Threshold")
+    axes[2].set_ylabel("Score")
+    axes[2].set_xlim(0, 1)
+    axes[2].set_ylim(0, 1)
+    axes[2].legend(fontsize=7, ncol=2)
 
     plt.tight_layout()
     _save_fig(fig, os.path.join(out_dir, "august_net_positive_evaluation.png"), dpi)

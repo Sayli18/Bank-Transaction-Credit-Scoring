@@ -1,3 +1,12 @@
+"""
+training_pipeline.py
+
+Orchestrates the full model training workflow — from the processed feature
+matrix through evaluation and final model persistence.
+
+Run directly:
+    uv run src/pipelines/training_pipeline.py
+"""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -17,10 +26,14 @@ def run_training_pipeline(config: dict):
     Steps
     -----
     1. Load processed user-month feature matrix from disk
-    2. Train all models via expanding window CV
-       (runs Optuna tuning first if tuning.enabled=true in config)
-    3. Print CV-average and holdout metric tables
-    4. Save evaluation plot to config['evaluation']['output_dir']
+    2. Train all models — runs Optuna tuning first if tuning.enabled=true,
+    then expanding window CV + holdout for LightGBM and XGBoost across
+    all targets (log_income, log_expenses, net_positive)
+    3. Print CV-average and holdout metric summary tables
+    4. Save best model per target: selects the winning algorithm (LightGBM or
+    XGBoost) based on holdout metrics, retrains it on all months (3–7),
+    and saves to models/ as joblib — this is the model used for inference
+    5. Save evaluation plots to output/
 
     Parameters
     ----------
@@ -50,7 +63,7 @@ def run_training_pipeline(config: dict):
 
     # ── Step 4: Save best models ──────────────────────────────────────────────
     print("\n── Step 4: Save best models ────────────────────────────────────")
-    save_best_models(results, config)
+    save_best_models(results, df, config)
 
     # ── Step 5: Plots ─────────────────────────────────────────────────────────
     print("\n── Step 5: Evaluation plots ────────────────────────────────────")

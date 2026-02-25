@@ -1,3 +1,18 @@
+"""
+feature_engg.py
+
+Builds the full user-month feature matrix from transaction-level data.
+
+Functions
+
+engineer_user_month_features  : volume, transaction type mix, and MCC spend mix features
+engineer_tx_gap_features      : transaction timing gap statistics per user-month
+collapse_and_keep_features    : deduplicate to one row per user-month, retain model columns
+lagged_features               : lag-1, expanding mean/std, consistency, and ratio features
+                                for income and expenses (no leakage via shift(1))
+lagged_engineered_features    : lag-1 versions of all volume, mix, and gap features
+
+"""
 import numpy as np
 import pandas as pd
 
@@ -26,8 +41,8 @@ def engineer_user_month_features(df: pd.DataFrame, config: dict) -> pd.DataFrame
         Transaction-level DataFrame with new feature columns appended.
     """
     fe_cfg = config["feature_engineering"]
-    income_types      = fe_cfg["income_tx_types"]
-    expense_types     = fe_cfg["expense_tx_types"]
+    income_types      = fe_cfg["income_tx_types"] # ["CT", "DR", "BBU"
+    expense_types     = fe_cfg["expense_tx_types"] # ["PT", "DT", "DD", "FT", "BUB", "TUB"]
     essential_mcc     = set(fe_cfg["essential_mcc_groups"])
     non_essential_mcc = set(fe_cfg["non_essential_mcc_groups"])
 
@@ -37,6 +52,21 @@ def engineer_user_month_features(df: pd.DataFrame, config: dict) -> pd.DataFrame
     data["n_tx"]             = data.groupby(["user_id", "month"])["user_id"].transform("count")
     data["avg_tx_amount"]    = data.groupby(["user_id", "month"])["amount_n26_currency"].transform("mean")
     data["log_avg_tx_amount"] = np.log1p(data["avg_tx_amount"])
+
+    data["median_tx_amount"]     = data.groupby(["user_id", "month"])["amount_n26_currency"].transform("median")
+    data["max_tx_amount"]        = data.groupby(["user_id", "month"])["amount_n26_currency"].transform("max")
+    data["std_tx_amount"]        = data.groupby(["user_id", "month"])["amount_n26_currency"].transform("std").fillna(0)
+    data["log_max_tx_amount"]    = np.log1p(data["max_tx_amount"])
+    data["log_median_tx_amount"] = np.log1p(data["median_tx_amount"])
+    data["cv_tx_amount"]         = data["std_tx_amount"] / (data["avg_tx_amount"] + 1)
+
+    # Max single income transaction (captures salary deposits)
+    data["max_income_tx_amount"] = (
+        data[data["direction"] == "In"]
+        .groupby(["user_id", "month"])["amount_n26_currency"].transform("max")
+    )
+    data["max_income_tx_amount"] = data.groupby(["user_id", "month"])["max_income_tx_amount"].transform("max").fillna(0)
+    data["log_max_income_tx_amount"] = np.log1p(data["max_income_tx_amount"])
 
     # ── 2. Directional counts ─────────────────────────────────────────────────
     # Compute on matching rows only, then broadcast max back to all group rows
@@ -60,8 +90,8 @@ def engineer_user_month_features(df: pd.DataFrame, config: dict) -> pd.DataFrame
             income_df[income_df["transaction_type"] == tx_type]
             .groupby(["user_id", "month"])["amount_n26_currency"].sum()
         )
-        pct = (amt / income_total).rename(f"{tx_type.lower()}_pct_income")
-        data = data.merge(pct.reset_index(), on=["user_id", "month"], how="left")
+        pct = (amt / income_total).rename(f"{tx_type.lower()}_pct_income") # share spent by user for differnt income type trx in the month
+        data = data.merge(pct.reset_index(), on=["user_id", "month"], how="left") 
 
     # ── 4. Expense type mix ───────────────────────────────────────────────────
     expense_df    = data[data["direction"] == "Out"]
@@ -72,8 +102,8 @@ def engineer_user_month_features(df: pd.DataFrame, config: dict) -> pd.DataFrame
             expense_df[expense_df["transaction_type"] == tx_type]
             .groupby(["user_id", "month"])["amount_n26_currency"].sum()
         )
-        pct = (amt / expense_total).rename(f"{tx_type.lower()}_pct_expense")
-        data = data.merge(pct.reset_index(), on=["user_id", "month"], how="left")
+        pct = (amt / expense_total).rename(f"{tx_type.lower()}_pct_expense") # share spent by user for differnt expense type trx in the month
+        data = data.merge(pct.reset_index(), on=["user_id", "month"], how="left") 
 
     # ── 5. MCC spending mix (card transactions only) ──────────────────────────
     card_tx    = data[data["agent"] == "Card"].copy()
@@ -84,7 +114,7 @@ def engineer_user_month_features(df: pd.DataFrame, config: dict) -> pd.DataFrame
             card_tx[card_tx["mcc_group"].isin(mcc_set)]
             .groupby(["user_id", "month"])["amount_n26_currency"].sum()
         )
-        pct = (amt / card_total).rename(label)
+        pct = (amt / card_total).rename(label) # share spent by user for essential and non essential expenses
         data = data.merge(pct.reset_index(), on=["user_id", "month"], how="left")
 
     pct_cols = [c for c in data.columns if "_pct" in c]
@@ -201,8 +231,10 @@ def lagged_engineered_features(df: pd.DataFrame) -> pd.DataFrame:
     grp  = data.groupby("user_id")
 
     engineered_cols = [
-        # Volume (log_avg_tx_amount used instead of raw avg_tx_amount)
+        # Volume (log scale for amount features)
         "n_tx", "log_avg_tx_amount", "n_income_tx", "n_expense_tx",
+        "log_max_tx_amount", "log_median_tx_amount", "cv_tx_amount",
+        "log_max_income_tx_amount",
         # Income type mix
         "ct_pct_income", "dr_pct_income", "bbu_pct_income",
         # Expense type mix

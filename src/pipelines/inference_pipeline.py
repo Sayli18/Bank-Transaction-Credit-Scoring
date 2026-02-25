@@ -1,3 +1,13 @@
+"""
+inference_pipeline.py
+
+Orchestrates inference on the August holdout set using trained models.
+
+
+Run directly:
+    uv run src/pipelines/inference_pipeline.py
+    uv run src/pipelines/inference_pipeline.py --no-evaluate #skips computing metrics and saving plots, in prod when ground thruth not avaiable  
+"""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))

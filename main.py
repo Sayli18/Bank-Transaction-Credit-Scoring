@@ -1,3 +1,21 @@
+"""
+main.py
+
+Entry point for the full end-to-end N26 credit worthiness pipeline.
+
+Runs all three stages in sequence:
+  1. Data pipeline    — raw CSVs → processed user-month feature matrix
+  2. Training pipeline — feature matrix → CV evaluation + final models saved to disk
+  3. Inference pipeline — August transactions → predictions + evaluation plots
+
+The August CSV path is read from config['data_paths']['test_data'].
+Set --no-evaluate to skip metrics and plots for the inference stage.
+
+Run directly:
+    uv run main.py
+    uv run main.py --no-evaluate
+    uv run main.py --config config/config.yaml
+"""
 import argparse
 import yaml
 
@@ -11,27 +29,20 @@ def load_config(path: str = "config/config.yaml") -> dict:
         return yaml.safe_load(f)
 
 
-def run_full_pipeline(config: dict,
-                      aug_csv_path: str = None,
-                      evaluate_august: bool = False):
+def run_full_pipeline(config: dict, evaluate_august: bool = True):
     """
     Runs the complete end-to-end pipeline:
 
-      1. Data pipeline    — raw CSVs → processed user-month feature matrix
+      1. Data pipeline     — raw CSVs → processed user-month feature matrix
       2. Training pipeline — feature matrix → trained models + evaluation plots
-      3. Inference pipeline (optional) — August CSV → predictions (+ metrics)
+      3. Inference pipeline — August CSV → predictions (+ metrics and plots)
 
     Parameters
     ----------
     config : dict
         Loaded config.yaml dictionary.
-    aug_csv_path : str, optional
-        Path to August transaction CSV. If provided, inference is run after
-        training. If None, only data + training pipelines are executed.
     evaluate_august : bool
-        If True, compute and print evaluation metrics for August predictions.
-        Requires that ground-truth income/expenses are recoverable from the
-        August CSV (i.e. the direction column is present).
+        If True, compute metrics and save evaluation plots for August predictions.
     """
     print("=" * 60)
     print("  N26 Credit Worthiness — Full Pipeline")
@@ -45,22 +56,14 @@ def run_full_pipeline(config: dict,
     # ── Stage 2: Training ─────────────────────────────────────────────────────
     print("\n[STAGE 2] TRAINING PIPELINE")
     print("-" * 60)
-    results, df = run_training_pipeline(config)
+    run_training_pipeline(config)
 
-    # ── Stage 3: Inference (optional) ────────────────────────────────────────
-    if aug_csv_path:
-        print("\n[STAGE 3] INFERENCE PIPELINE")
-        print("-" * 60)
-        predictions, metrics = run_inference_pipeline(
-            config=config,
-            results=results,
-            aug_csv_path=aug_csv_path,
-            history_df=df,
-            evaluate=evaluate_august,
-        )
-        return results, predictions, metrics
+    # ── Stage 3: Inference ────────────────────────────────────────────────────
+    print("\n[STAGE 3] INFERENCE PIPELINE")
+    print("-" * 60)
+    predictions, metrics = run_inference_pipeline(config, evaluate=evaluate_august)
 
-    return results, None, None
+    return predictions, metrics
 
 
 if __name__ == "__main__":
@@ -70,18 +73,10 @@ if __name__ == "__main__":
         help="Path to config YAML (default: config/config.yaml)"
     )
     parser.add_argument(
-        "--aug-csv", default=None,
-        help="Path to August transaction CSV for inference (optional)"
-    )
-    parser.add_argument(
-        "--evaluate", action="store_true",
-        help="Evaluate August predictions against ground truth"
+        "--no-evaluate", action="store_true",
+        help="Skip evaluation of August predictions against ground truth"
     )
     args = parser.parse_args()
 
     config = load_config(args.config)
-    run_full_pipeline(
-        config=config,
-        aug_csv_path=args.aug_csv,
-        evaluate_august=args.evaluate,
-    )
+    run_full_pipeline(config, evaluate_august=not args.no_evaluate)

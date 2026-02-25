@@ -1,3 +1,20 @@
+"""
+evaluation.py
+
+Metric computation, summary printing, and evaluation plots for all model targets.
+
+Functions
+    
+regression_metrics           : RMSE and Spearman_r on holdout for regression targets
+classification_metrics       : AUC-ROC, AUC-PR, F1, Precision, Recall, Log-loss for net_positive
+print_summary                : prints CV-average and holdout metric tables for all targets
+plot_income_evaluation       : predicted vs actual and residual plots for income
+plot_expenses_evaluation     : predicted vs actual and residual plots for expenses
+plot_net_positive_evaluation : ROC curve, PR curve, and threshold analysis for net_positive
+plot_feature_importance      : top-N feature importance bar charts for the best model per target
+plot_evaluation              : runs all plot functions in sequence
+
+"""
 import os
 import numpy as np
 import pandas as pd
@@ -19,27 +36,19 @@ def regression_metrics(y_true_log, y_pred_log, model_name: str = "") -> dict:
     Predictions are clipped to >= 0 before back-transforming via expm1.
     MAPE is computed only on non-zero actuals to avoid division by zero.
 
-    Returns dict with: model, RMSE_log, RMSE, MAE, MAPE%, Spearman_r
+    Returns dict with: model,  RMSE, Spearman_r
     """
     y_true_log = np.asarray(y_true_log)
     y_pred_log = np.clip(np.asarray(y_pred_log), 0, None)
-    y_true     = np.expm1(y_true_log)
-    y_pred     = np.expm1(y_pred_log)
+    y_true     = np.expm1(y_true_log) # log scale transaformed to level 
+    y_pred     = np.expm1(y_pred_log) # log scale transaformed to level 
 
-    rmse_log = np.sqrt(np.mean((y_true_log - y_pred_log) ** 2))
-    rmse     = np.sqrt(np.mean((y_true - y_pred) ** 2))
-    mae      = np.mean(np.abs(y_true - y_pred))
-    nz       = y_true > 0
-    mape     = (np.mean(np.abs((y_true[nz] - y_pred[nz]) / y_true[nz])) * 100
-                if nz.sum() > 0 else np.nan)
-    spear    = spearmanr(y_true, y_pred)[0]
+    rmse  = np.sqrt(np.mean((y_true - y_pred) ** 2))
+    spear = spearmanr(y_true, y_pred)[0] # corr
 
     return {
         "model":      model_name,
-        "RMSE_log":   round(rmse_log, 4),
         "RMSE":       round(rmse, 2),
-        "MAE":        round(mae, 2),
-        "MAPE%":      round(mape, 2),
         "Spearman_r": round(spear, 4),
     }
 
@@ -50,7 +59,7 @@ def classification_metrics(y_true, y_prob, model_name: str = "") -> dict:
 
     Returns dict with: model, AUC_ROC, AUC_PR, F1, Precision, Recall, Log_loss
     """
-    y_pred = (np.asarray(y_prob) >= 0.5).astype(int)
+    y_pred = (np.asarray(y_prob) >= 0.5).astype(int) # threhold 0.5
     return {
         "model":     model_name,
         "AUC_ROC":   round(roc_auc_score(y_true, y_prob), 4),
@@ -93,7 +102,7 @@ def print_summary(results: dict) -> None:
         print(f"\n── Holdout (July) ──────────────────────────────────────────")
         print(ho_df.to_string())
         print(f"\n★ Best (Spearman_r): {best}  "
-              f"r={ho_df.loc[best, 'Spearman_r']}  RMSE={ho_df.loc[best, 'RMSE']}")
+              f"r={ho_df.loc[best, 'Spearman_r']}  RMSE=€{ho_df.loc[best, 'RMSE']}")
 
     if clf_target in results:
         store = results[clf_target]
@@ -124,6 +133,16 @@ COLORS = {
 
 def _ev_cfg(config):
     return config.get("evaluation", {})
+
+
+def _feat_cols(config: dict) -> list:
+    """Returns column names from tree_features config."""
+    return [list(f.keys())[0] for f in config["training"]["tree_features"]]
+
+
+def _feat_labels(config: dict) -> list:
+    """Returns display labels from tree_features config."""
+    return [list(f.values())[0] for f in config["training"]["tree_features"]]
 
 
 def _save(fig, path, dpi):
@@ -221,9 +240,31 @@ def plot_expenses_evaluation(results: dict, config: dict) -> None:
     _save(fig, os.path.join(out_dir, "expenses_evaluation.png"), dpi)
 
 
+def _plot_threshold_analysis(ax, y_true, y_prob, color, label):
+    """
+    Plots Precision, Recall, F1 vs threshold on ax.
+    Adds vertical dashed lines at 0.5, 0.7, 0.8.
+    """
+    thresholds = np.linspace(0.01, 0.99, 200)
+    precisions, recalls, f1s = [], [], []
+    for t in thresholds:
+        y_pred = (y_prob >= t).astype(int)
+        precisions.append(precision_score(y_true, y_pred, zero_division=0))
+        recalls.append(recall_score(y_true, y_pred, zero_division=0))
+        f1s.append(f1_score(y_true, y_pred, zero_division=0))
+
+    ax.plot(thresholds, precisions, color=color,  linestyle="-",  label=f"Precision ({label})")
+    ax.plot(thresholds, recalls,    color=color,  linestyle="--", label=f"Recall ({label})")
+    ax.plot(thresholds, f1s,        color=color,  linestyle=":",  label=f"F1 ({label})")
+
+    for t, tc in [(0.5, "grey"), (0.7, "orange"), (0.8, "red")]: # thresholds
+        ax.axvline(t, color=tc, lw=1, linestyle="--", alpha=0.7, label=f"t={t}")
+
+
 def plot_net_positive_evaluation(results: dict, config: dict) -> None:
     """
-    ROC and Precision-Recall curves for net_positive — one line per model.
+    ROC curve, PR curve, and threshold analysis for net_positive.
+    Threshold analysis shows Precision / Recall / F1 at t=0.5, 0.7, 0.8.
     Saved to: {output_dir}/net_positive_evaluation.png
     """
     store = results.get("net_positive", {})
@@ -236,7 +277,7 @@ def plot_net_positive_evaluation(results: dict, config: dict) -> None:
     out_dir = ev.get("output_dir", "output")
     dpi     = ev.get("plot_dpi", 120)
 
-    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
     fig.suptitle("net_positive — Holdout (July)", fontsize=13)
 
     for name, s in store.items():
@@ -251,16 +292,25 @@ def plot_net_positive_evaluation(results: dict, config: dict) -> None:
         axes[1].plot(rec, prec, color=c,
                      label=f"{name}{star}  AP={s['holdout']['AUC_PR']:.3f}")
 
+        _plot_threshold_analysis(axes[2], s["y_true"], s["y_prob"], c, f"{name}{star}")
+
     axes[0].plot([0, 1], [0, 1], "k--", lw=1)
     axes[0].set_title("ROC Curve", fontsize=11)
     axes[0].set_xlabel("FPR")
     axes[0].set_ylabel("TPR")
-    axes[0].legend(fontsize=9)
+    axes[0].legend(fontsize=8)
 
     axes[1].set_title("PR Curve", fontsize=11)
     axes[1].set_xlabel("Recall")
     axes[1].set_ylabel("Precision")
-    axes[1].legend(fontsize=9)
+    axes[1].legend(fontsize=8)
+
+    axes[2].set_title("Precision / Recall / F1 vs Threshold", fontsize=11)
+    axes[2].set_xlabel("Threshold")
+    axes[2].set_ylabel("Score")
+    axes[2].set_xlim(0, 1)
+    axes[2].set_ylim(0, 1)
+    axes[2].legend(fontsize=7, ncol=2)
 
     plt.tight_layout()
     _save(fig, os.path.join(out_dir, "net_positive_evaluation.png"), dpi)
@@ -280,7 +330,7 @@ def plot_feature_importance(results: dict, config: dict) -> None:
     out_dir    = ev.get("output_dir", "output")
     dpi        = ev.get("plot_dpi", 120)
     n_top      = ev.get("n_top_features", 10)
-    feat_names = config["training"]["tree_features"]
+    feat_labels = _feat_labels(config)
 
     targets = [
         ("income",       "Spearman_r", "teal",    "Income"),
@@ -299,7 +349,7 @@ def plot_feature_importance(results: dict, config: dict) -> None:
         if not hasattr(model, "feature_importances_"):
             continue
 
-        fi = pd.Series(model.feature_importances_, index=feat_names).nlargest(n_top)
+        fi = pd.Series(model.feature_importances_, index=feat_labels).nlargest(n_top) #array of importance scores, one per feature, in the same order as feat_names  
 
         fig, ax = plt.subplots(figsize=(8, 6))
         fi[::-1].plot(kind="barh", ax=ax, color=color)

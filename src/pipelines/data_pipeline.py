@@ -1,3 +1,14 @@
+"""
+data_pipeline.py
+
+Orchestrates the full data preparation pipeline from raw CSVs to a
+modelling-ready user-month feature matrix saved to disk.
+
+Run directly:
+    uv run src/pipelines/data_pipeline.py
+    uv run src/pipelines/data_pipeline.py --no-save   #(skips writing the CSV to disk)
+
+"""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))

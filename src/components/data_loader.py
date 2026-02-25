@@ -1,3 +1,13 @@
+"""                                                                                                                                                                        
+Handles loading and basic preprocessing of raw transaction data, loading of test and processed data.
+
+load_and_merge_data  : load training CSV and merge transaction-type metadata
+preprocess_df        : parse dates, extract month, fill MCC sentinel, sort
+load_test_data       : load + merge + preprocess test CSV in one call
+load_processed_data  : load already-processed feature matrix from disk
+
+"""
+
 import pandas as pd
 
 
@@ -34,10 +44,8 @@ def preprocess_df(df: pd.DataFrame, config: dict) -> pd.DataFrame:
     Transformations:
       - Parse transaction_date to datetime
       - Extract month and day_of_week
-      - Fill missing mcc_group with sentinel value (config: preprocessing.mcc_missing_fill)
-      - Factorise transaction type to integer codes
+      - Fill missing mcc_group with sentinel value (config: preprocessing.mcc_missing_fill -1)
       - Cast agent to category
-      - Add sequential numeric user id
       - Sort by user_id, transaction_date
 
     Returns
@@ -46,27 +54,12 @@ def preprocess_df(df: pd.DataFrame, config: dict) -> pd.DataFrame:
         Preprocessed transaction-level DataFrame.
     """
     mcc_fill = config["preprocessing"]["mcc_missing_fill"]
-
-    df = df.copy()
+    df["mcc_group"] = df["mcc_group"].fillna(mcc_fill)
 
     df["transaction_date"] = pd.to_datetime(df["transaction_date"])
     df["month"]    = df["transaction_date"].dt.month
     df["day_week"] = df["transaction_date"].dt.dayofweek
-
-    df["mcc_group"] = df["mcc_group"].fillna(mcc_fill)
-
-    df["type"], _ = pd.factorize(df["type"])
-    df["type"] += 1
-
     df["agent"] = df["agent"].astype("category")
-
-    # Sequential numeric id (1-based, ordered by user_id group)
-    df["id"] = df.groupby("user_id").ngroup() + 1
-
-    df = df[
-        ["user_id", "month", "id", "transaction_date"]
-        + [c for c in df.columns if c not in ["user_id", "month", "id", "transaction_date"]]
-    ]
 
     df = df.sort_values(["user_id", "transaction_date"]).reset_index(drop=True)
 

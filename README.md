@@ -1,35 +1,59 @@
-# N26 — User Creditworthiness & Financial Forecasting
+# N26 — User Creditworthiness Case Study
 
-## Business Context
+The core objective is user creditworthiness assessment: forecast each user's future financial position from their transaction history to support better credit decisions and personalised financial insights.
 
-N26 wants to offer users the best banking products based on their needs and provide insights into their finances. The core objective is **user creditworthiness assessment**: forecast each user's future financial position from their transaction history to support better credit decisions and personalised financial insights.
+Three things are predicted for each user every month:
 
-**Creditworthiness signal:** 
-Creditworthiness is a lender's appraisal of a potential borrower's ability and willingness to repay debts.
-
-In this excercise, we assess creditworthiness using the signal of *user's affordibility of repayments*.
-We do three layers of prediction:
-Income prediction - does the user, generate income and how much income.
-Expense prediction - what are the user's commited outgoings. 
-Net cash flow positive - does this user reliably have money left over at the end of the month?
-
-How a lender would use all three together:
-
-High pred_income + Low pred_expenses + High P(net_positive) → Strong affordability
-Low pred_income  + High pred_expenses + Low P(net_positive) → Weak affordability
-
-A user is considered creditworthy if their income reliably exceeds their expenses (`income > expenses`). The model outputs a confidence score — `P(net_positive = 1)` — interpreted as *"we classify this user as creditworthy with Z% confidence"*.
-
-**Three prediction targets:**
 | Target | Type | Description |
 |---|---|---|
 | `income` | Regression | Predicted monthly income (EUR) |
 | `expenses` | Regression | Predicted monthly expenses (EUR) |
-| `net_positive` | Classification | P(income > expenses) — creditworthiness score |
+| `net_positive` | Classification | Does this user reliably have money left over? P(income > expenses) |
 
-**Data:** 408k transactions, 10k users, February–July 2016. Holdout: August 2016 (Assumption on holdout: same users, prior history available).
+**Data:** 408k transactions, 10k users, February–July 2016.
+**Holdout:** August 2016 — same users, prior history available.
+**Unit of analysis:** User-month, 44,214 rows after aggregation.
 
-**Unit of Analysis:** User-Month level from February–July 2016, 44214 rows.
+---
+
+## Setup
+
+Requires [uv](https://docs.astral.sh/uv/). Install with Homebrew if you don't have it:
+
+```bash
+brew install uv
+```
+
+Then install dependencies and activate the environment:
+
+```bash
+uv sync
+source .venv/bin/activate
+```
+
+---
+
+## Running
+
+Run the full pipeline end-to-end (data prep → training → August inference):
+
+```bash
+uv run main.py
+```
+
+Or run each stage separately:
+
+```bash
+uv run src/pipelines/data_pipeline.py       # raw CSVs → feature matrix
+uv run src/pipelines/training_pipeline.py   # feature matrix → trained models
+uv run src/pipelines/inference_pipeline.py  # REQUIREMENT 3: August predictions + evaluation
+```
+
+Skip evaluation plots on inference (e.g. no ground truth available):
+
+```bash
+uv run src/pipelines/inference_pipeline.py --no-evaluate
+```
 
 ---
 
@@ -38,162 +62,155 @@ A user is considered creditworthy if their income reliably exceeds their expense
 ```
 ml-n26/
 ├── config/
-│   └── config.yaml              # All paths, features, hyperparameters — no hardcoding in code
+│   └── config.yaml              # all paths, features, model params, tuning config
 ├── data/
-│   ├── raw/                     # Input CSVs (transactions, MCC groups, transaction types)
-│   └── processed/               # Output of data pipeline (user-month feature matrix)
-├── notebooks/
-│   └── explore.ipynb            # EDA, feature engineering exploration, model prototyping
+│   ├── raw/                     # original transaction CSVs
+│   ├── processed/               # feature matrices written by data pipeline
+│   └── test/                    # august holdout CSV
+├── models/                      # saved joblib models (written by training pipeline)
+├── output/                      # evaluation plots (written by training pipeline)
 ├── src/
 │   ├── components/
-│   │   ├── data_loader.py       # load_and_merge_data, preprocess_df
-│   │   ├── preprocessing.py     # create_monthly_targets, save_processed
-│   │   ├── feature_engg.py      # engineer_user_month_features, engineer_tx_gap_features,
-│   │   │                        # collapse_and_keep_features, lagged_features
-│   │   ├── train.py             # HurdleModel, model factories, cv_regression,
-│   │   │                        # cv_classification, tune_all_models, train_all_models
-│   │   ├── evaluation.py        # regression_metrics, classification_metrics,
-│   │   │                        # print_summary, plot_evaluation
-│   │   └── predict.py           # build_august_features, predict, evaluate_on_august
+│   │   ├── data_loader.py       # loads and merges raw CSVs
+│   │   ├── preprocessing.py     # creates monthly income/expense targets
+│   │   ├── feature_engg.py      # volume, type mix, MCC mix, lag features
+│   │   ├── train.py             # CV, Optuna tuning, model training, model saving
+│   │   ├── evaluation.py        # metrics and evaluation plots
+│   │   └── predict.py           # builds August features, runs inference, plots
 │   └── pipelines/
-│       ├── data_pipeline.py     # Orchestrates steps 1–8 of data preparation
-│       ├── training_pipeline.py # Data → train → summary → plots
-│       └── inference_pipeline.py# Load August CSV → features → predict → evaluate
-└── main.py                      # CLI entry point for full pipeline
+│       ├── data_pipeline.py
+│       ├── training_pipeline.py
+│       └── inference_pipeline.py
+└── main.py                      # runs all three stages in sequence
 ```
 
 ---
 
-## Setup
+## Pipeline
 
-```bash
-# Install dependencies
-uv sync
+**Stage 1 — Data**
+Loads raw transactions, parses dates, creates monthly income/expense aggregates, engineers ~35 features per user-month (volume, transaction type mix, MCC spend mix, transaction gap stats), and builds lag-1 and expanding mean/std features so the model only sees prior months at prediction time.
 
-# Activate environment
-source .venv/bin/activate
-```
+**Stage 2 — Training**
+Optuna tunes LightGBM and XGBoost separately for regression and classification (20 trials each). Models are evaluated with expanding window CV (Mar→Apr, Mar–Apr→May, Mar–May→Jun) and a final holdout (Mar–Jun→Jul). The best model per target is retrained on all months (Feb–Jul) and saved to `models/`.
 
----
-
-## Running the Pipeline
-
-## Data Pipeline
-
-### Training only
-```bash
-python main.py
-```
-
-### Training + inference on August data
-```bash
-python main.py --aug-csv data/raw/august.csv
-```
-
-### Training + inference + evaluation (when August ground truth is available)
-```bash
-python main.py --aug-csv data/raw/august.csv --evaluate
-```
-
-### Custom config path
-```bash
-python main.py --config config/config.yaml --aug-csv data/raw/august.csv
-```
-
-### From Python
-```python
-import yaml
-from main import run_full_pipeline
-
-with open("config/config.yaml") as f:
-    config = yaml.safe_load(f)
-
-results, predictions, metrics = run_full_pipeline(
-    config=config,
-    aug_csv_path="data/raw/august.csv",
-    evaluate_august=True,
-)
-```
+**Stage 3 — Inference**
+Combines training + August transactions, runs the full feature pipeline so lag features for August are populated from July naturally, then predicts with the saved models. Produces predictions for all 10k users and evaluation plots.
 
 ---
 
-## Modelling Approach
+## Features
 
-### Feature Engineering (29 features)
-| Group | Features |
+All features are built from prior months only — no current-month income or expenses are used as inputs, so there is no leakage. The model sees 32 features grouped into 6 categories.
+
+**Income & expense history**
+| Feature | Description |
 |---|---|
-| Volume | `n_tx`, `avg_tx_amount`, `n_income_tx`, `n_expense_tx` |
-| Income type mix | `ct/dr/bbu_pct_income` |
-| Expense type mix | `pt/dt/dd/ft/bub/tub_pct_expense` |
-| MCC spend mix | `essential_pct`, `non_essential_pct` |
-| Transaction gaps | `avg/std/min/max_days_between_tx` |
-| Lag features | `income/expenses_lag1/lag2` |
-| Expanding stats | `avg/std_income/expense_so_far` |
-| Cash flow flag | `net_cashflow_positive_lag1` |
-| Calendar | `month` |
+| Log Income (lag 1) | Last month's income, log scale |
+| Log Expenses (lag 1) | Last month's expenses, log scale |
+| Avg Log Income (expanding) | User's mean income across all prior months |
+| Avg Log Expenses (expanding) | User's mean expenses across all prior months |
+| Std Income (expanding) | How variable the user's income has been |
+| Std Expenses (expanding) | How variable the user's expenses have been |
+| Net Cashflow Positive (lag 1) | Was last month's income > expenses? |
+| Income Present (lag 1) | Did the user receive any income last month? |
+| Expense Present (lag 1) | Did the user have any expenses last month? |
+| # Income Months So Far | How many months the user has had income |
+| # Expense Months So Far | How many months the user has had expenses |
+| Expense Ratio | Last month's expenses relative to the user's own average |
 
-All lag and expanding features use `shift(1)` — only prior months are used, no leakage.
-
-### Models
-| Target | Models |
+**Transaction volume** (all lag-1)
+| Feature | Description |
 |---|---|
-| `log_income` | LightGBM, XGBoost, Hurdle (two-stage for zero-inflated income) |
-| `log_expenses` | LightGBM, XGBoost, Hurdle |
-| `net_positive` | LightGBM, XGBoost |
+| Log Avg Tx Amount | Average transaction size last month |
+| # Income Tx | Number of incoming transactions |
+| # Expense Tx | Number of outgoing transactions |
+| Log Max Tx Amount | Largest single transaction |
+| Log Median Tx Amount | Median transaction size |
+| CV Tx Amount | Coefficient of variation — how spread out transaction sizes were |
+| Log Max Income Tx | Largest single incoming transaction (salary proxy) |
 
-The **Hurdle model** addresses zero-inflation in income (~25% of user-months have zero income). Stage 1 classifies `P(income > 0)`; Stage 2 regresses `E[log_income | income > 0]`. Final prediction: `log1p(P(>0) × expm1(stage2_pred))`.
+**Income type mix** (lag-1, % of total income)
 
-### Cross-Validation
-Expanding window, 4 folds + 1 holdout (July). Same users appear across folds — the model learns from each user's history, matching the deployment assumption that August users have prior history available.
+Transaction type codes: CT = credit transfer, DR = direct credit, BBU = bank-to-bank transfer in.
 
-```
-Fold 1: Train Feb       → Val Mar
-Fold 2: Train Feb–Mar   → Val Apr
-Fold 3: Train Feb–Apr   → Val May
-Fold 4: Train Feb–May   → Val Jun
-Holdout: Train Feb–Jun  → Val Jul
-```
+| Feature | Description |
+|---|---|
+| CT % Income | Share of income via credit transfer |
+| DR % Income | Share of income via direct credit |
 
-### Metrics
-- **Regression:** RMSE (log + original scale), MAE, MAPE%, Spearman r
-- **Classification:** AUC-ROC, AUC-PR, F1, Precision, Recall, Log-loss
+**Expense type mix** (lag-1, % of total expenses)
 
-### Hyperparameter Tuning (optional)
-Set `tuning.enabled: true` in `config.yaml` to run Optuna Bayesian search (50 trials by default) before final training. Search spaces for LightGBM and XGBoost are fully defined in config.
+Transaction type codes: PT = payment transfer, DT = debit transfer, DD = direct debit, FT = foreign transfer, BUB = bank-to-bank transfer out.
+
+| Feature | Description |
+|---|---|
+| PT % Expense | Share of expenses via payment transfer |
+| DT % Expense | Share of expenses via debit transfer |
+| DD % Expense | Share of expenses via direct debit |
+| FT % Expense | Share of expenses via foreign transfer |
+| BUB % Expense | Share of expenses via bank-to-bank transfer out |
+
+**MCC spend mix** (lag-1)
+| Feature | Description |
+|---|---|
+| Essential Spend % | Share of card spend on essential MCC groups (groceries, utilities, health etc.) |
+
+**Transaction timing** (lag-1)
+| Feature | Description |
+|---|---|
+| Avg Days Between Tx | Typical gap between transactions |
+| Std Days Between Tx | How consistent the timing is |
+| Min Days Between Tx | Shortest gap — captures same-day bursts |
+| Max Days Between Tx | Longest quiet stretch in the month |
+
+**Seasonality**
+| Feature | Description |
+|---|---|
+| Month | Calendar month (1–12) |
 
 ---
 
 ## Configuration
 
-All parameters live in `config/config.yaml`. Key sections:
+Everything is controlled from `config/config.yaml`:
 
-| Section | Controls |
-|---|---|
-| `data_paths` | Input/output file paths |
-| `preprocessing` | MCC missing value sentinel |
-| `feature_engineering` | Transaction type lists, MCC groups, columns to keep |
-| `training` | CV folds, holdout, model hyperparameters, feature list, targets |
-| `evaluation` | Output directory, plot filename, DPI, top-N features |
-| `tuning` | Enable/disable Optuna, n_trials, search spaces |
+- `data_paths.test_data` — path to the August holdout CSV
+- `training.tree_features` — feature list with display labels for plots
+- `tuning.enabled` — set to `false` to skip Optuna and use the params in `lgbm_params` / `xgb_params`
+- `tuning.n_trials` — number of Optuna trials per study (20 by default)
+- `evaluation.output_dir` — where plots are saved
+
+#### To use a different August file, update `data_paths.test_data` and drop the CSV in `data/test/`.
 
 ---
 
-## Inference on August Data
+## Results
 
-The `evaluate_on_august()` function accepts August transaction data **in the same CSV format as the training data** and evaluates model performance:
+July holdout (model selection) vs August holdout (IMPORTANT NOTE:August data is synthetically created for dry run):
 
-```python
-from src.components.predict import evaluate_on_august
+| Target | Metric | July | August |
+|---|---|---|---|
+| Income | Spearman_r | 0.47 | 0.51 |
+| Expenses | Spearman_r | 0.71 | 0.68 |
+| net_positive | AUC-ROC | 0.61 | 0.53 |
 
-predictions, metrics = evaluate_on_august(
-    aug_csv_path="data/raw/august.csv",
-    history_df=df,        # collapsed Feb–Jul user-month DataFrame
-    results=results,      # output of train_all_models()
-    config=config,
-)
+Expenses predicts well. Income is harder — it's less frequent and more variable across users. Net cash flow classification is weak at AUC 0.53 on August, partly because the model was retrained through July and the signal is noisy without balance or overdraft history features.
+
+---
+
+## Outputs
+
+After a full run, the `output/` folder contains:
+
 ```
-## Assumptions made
-
-1. For holdout - same users, prior history available
-Cold-start users (not seen in training history) receive `0` for all lag features and are scored using behavioural features from their August transactions alone.
-2. n26 internal currency used as amount.
+income_evaluation.png               # predicted vs actual + residuals (July holdout)
+expenses_evaluation.png
+net_positive_evaluation.png         # ROC, PR curve, threshold analysis (July holdout)
+income_feature_importance.png       # top-10 features for best income model
+expenses_feature_importance.png
+net_positive_feature_importance.png
+august_income_evaluation.png        # same plots for August
+august_expenses_evaluation.png
+august_net_positive_evaluation.png
+```

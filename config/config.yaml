@@ -13,7 +13,7 @@ preprocessing:
 feature_engineering:
   income_tx_types:  ["CT", "DR", "BBU"]
   expense_tx_types: ["PT", "DT", "DD", "FT", "BUB", "TUB"]
-  essential_mcc_groups:     [2, 5, 7, 8, 9, 11, 12, 13, 14, 15]
+  essential_mcc_groups:     [2, 5, 7, 8, 9, 11, 12, 13, 14, 15] # assumption
   non_essential_mcc_groups: [1, 3, 4, 6, 10, 16, 17]
   cols_to_keep:
     - user_id
@@ -32,6 +32,14 @@ feature_engineering:
     - log_avg_tx_amount
     - n_income_tx
     - n_expense_tx
+    - median_tx_amount
+    - max_tx_amount
+    - std_tx_amount
+    - log_max_tx_amount
+    - log_median_tx_amount
+    - cv_tx_amount
+    - max_income_tx_amount
+    - log_max_income_tx_amount
     # income type mix
     - ct_pct_income
     - dr_pct_income
@@ -82,45 +90,49 @@ training:
 
   tree_features:
     # Income / expense lag-1 (log scale)
-    - log_income_lag1
-    - log_expenses_lag1
+    - log_income_lag1:                "Log Income (lag 1)"
+    - log_expenses_lag1:              "Log Expenses (lag 1)"
     # Expanding user baseline (log scale for means)
-    - log_avg_income_so_far
-    - log_avg_expense_so_far
-    - std_income_so_far
-    - std_expense_so_far
+    - log_avg_income_so_far:          "Avg Log Income (expanding)"
+    - log_avg_expense_so_far:         "Avg Log Expenses (expanding)"
+    - std_income_so_far:              "Std Income (expanding)"
+    - std_expense_so_far:             "Std Expenses (expanding)"
     # Cash flow flag from prior month
-    - net_cashflow_positive_lag1
+    - net_cashflow_positive_lag1:     "Net Cashflow Positive (lag 1)"
     # Presence lag-1
-    - income_present_lag1
-    - expense_present_lag1
+    - income_present_lag1:            "Income Present (lag 1)"
+    - expense_present_lag1:           "Expense Present (lag 1)"
     # Consistency
-    - n_income_months_so_far
-    - n_expense_months_so_far
+    - n_income_months_so_far:         "# Income Months So Far"
+    - n_expense_months_so_far:        "# Expense Months So Far"
     # Ratio
-    - expense_ratio
-    # Lagged volume (log scale for avg amount)
-    - log_avg_tx_amount_lag1
-    - n_income_tx_lag1
-    - n_expense_tx_lag1
+    - expense_ratio:                  "Expense Ratio"
+    # Lagged volume (log scale for amount features)
+    - log_avg_tx_amount_lag1:         "Log Avg Tx Amount (lag 1)"
+    - n_income_tx_lag1:               "# Income Tx (lag 1)"
+    - n_expense_tx_lag1:              "# Expense Tx (lag 1)"
+    - log_max_tx_amount_lag1:         "Log Max Tx Amount (lag 1)"
+    - log_median_tx_amount_lag1:      "Log Median Tx Amount (lag 1)"
+    - cv_tx_amount_lag1:              "CV Tx Amount (lag 1)"
+    - log_max_income_tx_amount_lag1:  "Log Max Income Tx (lag 1)"
     # Lagged income type mix
-    - ct_pct_income_lag1
-    - dr_pct_income_lag1
+    - ct_pct_income_lag1:             "CT % Income (lag 1)"
+    - dr_pct_income_lag1:             "DR % Income (lag 1)"
     # Lagged expense type mix
-    - pt_pct_expense_lag1
-    - dt_pct_expense_lag1
-    - dd_pct_expense_lag1
-    - ft_pct_expense_lag1
-    - bub_pct_expense_lag1
+    - pt_pct_expense_lag1:            "PT % Expense (lag 1)"
+    - dt_pct_expense_lag1:            "DT % Expense (lag 1)"
+    - dd_pct_expense_lag1:            "DD % Expense (lag 1)"
+    - ft_pct_expense_lag1:            "FT % Expense (lag 1)"
+    - bub_pct_expense_lag1:           "BUB % Expense (lag 1)"
     # Lagged MCC spending mix
-    - essential_pct_lag1
+    - essential_pct_lag1:             "Essential Spend % (lag 1)"
     # Lagged transaction gap features
-    - avg_days_between_tx_lag1
-    - std_days_between_tx_lag1
-    - min_days_between_tx_lag1
-    - max_days_between_tx_lag1
+    - avg_days_between_tx_lag1:       "Avg Days Between Tx (lag 1)"
+    - std_days_between_tx_lag1:       "Std Days Between Tx (lag 1)"
+    - min_days_between_tx_lag1:       "Min Days Between Tx (lag 1)"
+    - max_days_between_tx_lag1:       "Max Days Between Tx (lag 1)"
     # Seasonality
-    - month
+    - month:                          "Month"
 
 evaluation:
   output_dir: "output"
@@ -129,25 +141,25 @@ evaluation:
   n_top_features: 10
 
 tuning:
-  enabled: false        # set to true to run Optuna before final training
-  n_trials: 50
-  regression_tune_target: log_income   # reference target used for regression tuning
+  enabled: true        # set to true to run Optuna before final training
+  n_trials: 20
+  regression_tune_target: log_income   # reference target used for regression tuning (inc is the most complicated target so tune)
 
   lgbm_search_space:
-    n_estimators:      {low: 100,  high: 500,  type: int}
-    learning_rate:     {low: 0.01, high: 0.15, type: float, log: true}
-    num_leaves:        {low: 15,   high: 127,  type: int}
-    min_child_samples: {low: 10,   high: 100,  type: int}
+    n_estimators:      {low: 100,  high: 300,  type: int} # no. of trees
+    learning_rate:     {low: 0.01, high: 0.15, type: float, log: true} # shrinkage 
+    num_leaves:        {low: 15,   high: 63,   type: int} # depth no of leaves
+    min_child_samples: {low: 10,   high: 50,   type: int}
     subsample:         {low: 0.6,  high: 1.0,  type: float}
     colsample_bytree:  {low: 0.6,  high: 1.0,  type: float}
     reg_alpha:         {low: 0.0,  high: 1.0,  type: float}
     reg_lambda:        {low: 0.0,  high: 1.0,  type: float}
 
   xgb_search_space:
-    n_estimators:      {low: 100,  high: 500,  type: int}
+    n_estimators:      {low: 100,  high: 300,  type: int}
     learning_rate:     {low: 0.01, high: 0.15, type: float, log: true}
-    max_depth:         {low: 3,    high: 10,   type: int}
-    min_child_weight:  {low: 1,    high: 20,   type: int}
+    max_depth:         {low: 3,    high: 8,    type: int}
+    min_child_weight:  {low: 1,    high: 10,   type: int}
     subsample:         {low: 0.6,  high: 1.0,  type: float}
     colsample_bytree:  {low: 0.6,  high: 1.0,  type: float}
     reg_alpha:         {low: 0.0,  high: 1.0,  type: float}
