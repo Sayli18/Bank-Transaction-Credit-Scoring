@@ -1,4 +1,4 @@
-# N26 — User Creditworthiness Case Study
+# NovusBank — User Creditworthiness Case Study
 
 The core objective is user creditworthiness assessment: forecast each user's future financial position from their transaction history to support better credit decisions and personalised financial insights.
 
@@ -60,7 +60,7 @@ uv run src/pipelines/inference_pipeline.py --no-evaluate
 ## Project Structure
 
 ```
-ml-n26/
+fintech-credit-signals/
 ├── config/
 │   └── config.yaml              # all paths, features, model params, tuning config
 ├── data/
@@ -213,4 +213,4 @@ net_positive_feature_importance.png
 august_income_evaluation.png        # same plots for August
 august_expenses_evaluation.png
 august_net_positive_evaluation.png
-```
+```# Bank-Transaction-Credit-Scoring
