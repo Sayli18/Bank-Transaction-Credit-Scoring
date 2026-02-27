@@ -14,5 +14,8 @@ wheels/
 #output/
 #data/processed/
 
+# Claude Code
+.claude/
+
 # macOS
 .DS_Store

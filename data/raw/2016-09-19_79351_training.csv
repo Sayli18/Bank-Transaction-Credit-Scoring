@@ -1,4 +1,4 @@
-"user_id","transaction_date","transaction_type","mcc_group","amount_n26_currency","dataset_transaction","dataset_user"
+"user_id","transaction_date","transaction_type","mcc_group","amount_novusbank_currency","dataset_transaction","dataset_user"
 "a78884f5e76951188c1e719d4956773a",2016-02-01,"DT",NA,350,"training","training"
 "b0333294fef6ff1299102a70ad46b126",2016-02-01,"DT",NA,202,"training","training"
 "7b8d2a2780adae0cd0c248e92c1b28dc",2016-02-01,"DT",NA,291,"training","training"

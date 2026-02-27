@@ -1,7 +1,7 @@
 """
 main.py
 
-Entry point for the full end-to-end N26 credit worthiness pipeline.
+Entry point for the full end-to-end NovusBank credit worthiness pipeline.
 
 Runs all three stages in sequence:
   1. Data pipeline    — raw CSVs → processed user-month feature matrix
@@ -45,7 +45,7 @@ def run_full_pipeline(config: dict, evaluate_august: bool = True):
         If True, compute metrics and save evaluation plots for August predictions.
     """
     print("=" * 60)
-    print("  N26 Credit Worthiness — Full Pipeline")
+    print("  NovusBank Credit Worthiness — Full Pipeline")
     print("=" * 60)
 
     # ── Stage 1: Data ─────────────────────────────────────────────────────────
@@ -67,7 +67,7 @@ def run_full_pipeline(config: dict, evaluate_august: bool = True):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="N26 Credit Worthiness Pipeline")
+    parser = argparse.ArgumentParser(description="NovusBank Credit Worthiness Pipeline")
     parser.add_argument(
         "--config", default="config/config.yaml",
         help="Path to config YAML (default: config/config.yaml)"

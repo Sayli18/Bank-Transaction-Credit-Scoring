@@ -50,12 +50,12 @@ def engineer_user_month_features(df: pd.DataFrame, config: dict) -> pd.DataFrame
 
     # ── 1. Volume features ────────────────────────────────────────────────────
     data["n_tx"]             = data.groupby(["user_id", "month"])["user_id"].transform("count")
-    data["avg_tx_amount"]    = data.groupby(["user_id", "month"])["amount_n26_currency"].transform("mean")
+    data["avg_tx_amount"]    = data.groupby(["user_id", "month"])["amount_novusbank_currency"].transform("mean")
     data["log_avg_tx_amount"] = np.log1p(data["avg_tx_amount"])
 
-    data["median_tx_amount"]     = data.groupby(["user_id", "month"])["amount_n26_currency"].transform("median")
-    data["max_tx_amount"]        = data.groupby(["user_id", "month"])["amount_n26_currency"].transform("max")
-    data["std_tx_amount"]        = data.groupby(["user_id", "month"])["amount_n26_currency"].transform("std").fillna(0)
+    data["median_tx_amount"]     = data.groupby(["user_id", "month"])["amount_novusbank_currency"].transform("median")
+    data["max_tx_amount"]        = data.groupby(["user_id", "month"])["amount_novusbank_currency"].transform("max")
+    data["std_tx_amount"]        = data.groupby(["user_id", "month"])["amount_novusbank_currency"].transform("std").fillna(0)
     data["log_max_tx_amount"]    = np.log1p(data["max_tx_amount"])
     data["log_median_tx_amount"] = np.log1p(data["median_tx_amount"])
     data["cv_tx_amount"]         = data["std_tx_amount"] / (data["avg_tx_amount"] + 1)
@@ -63,7 +63,7 @@ def engineer_user_month_features(df: pd.DataFrame, config: dict) -> pd.DataFrame
     # Max single income transaction (captures salary deposits)
     data["max_income_tx_amount"] = (
         data[data["direction"] == "In"]
-        .groupby(["user_id", "month"])["amount_n26_currency"].transform("max")
+        .groupby(["user_id", "month"])["amount_novusbank_currency"].transform("max")
     )
     data["max_income_tx_amount"] = data.groupby(["user_id", "month"])["max_income_tx_amount"].transform("max").fillna(0)
     data["log_max_income_tx_amount"] = np.log1p(data["max_income_tx_amount"])
@@ -83,36 +83,36 @@ def engineer_user_month_features(df: pd.DataFrame, config: dict) -> pd.DataFrame
 
     # ── 3. Income type mix ────────────────────────────────────────────────────
     income_df    = data[data["direction"] == "In"]
-    income_total = income_df.groupby(["user_id", "month"])["amount_n26_currency"].sum()
+    income_total = income_df.groupby(["user_id", "month"])["amount_novusbank_currency"].sum()
 
     for tx_type in income_types:
         amt = (
             income_df[income_df["transaction_type"] == tx_type]
-            .groupby(["user_id", "month"])["amount_n26_currency"].sum()
+            .groupby(["user_id", "month"])["amount_novusbank_currency"].sum()
         )
         pct = (amt / income_total).rename(f"{tx_type.lower()}_pct_income") # share spent by user for differnt income type trx in the month
         data = data.merge(pct.reset_index(), on=["user_id", "month"], how="left") 
 
     # ── 4. Expense type mix ───────────────────────────────────────────────────
     expense_df    = data[data["direction"] == "Out"]
-    expense_total = expense_df.groupby(["user_id", "month"])["amount_n26_currency"].sum()
+    expense_total = expense_df.groupby(["user_id", "month"])["amount_novusbank_currency"].sum()
 
     for tx_type in expense_types:
         amt = (
             expense_df[expense_df["transaction_type"] == tx_type]
-            .groupby(["user_id", "month"])["amount_n26_currency"].sum()
+            .groupby(["user_id", "month"])["amount_novusbank_currency"].sum()
         )
         pct = (amt / expense_total).rename(f"{tx_type.lower()}_pct_expense") # share spent by user for differnt expense type trx in the month
         data = data.merge(pct.reset_index(), on=["user_id", "month"], how="left") 
 
     # ── 5. MCC spending mix (card transactions only) ──────────────────────────
     card_tx    = data[data["agent"] == "Card"].copy()
-    card_total = card_tx.groupby(["user_id", "month"])["amount_n26_currency"].sum()
+    card_total = card_tx.groupby(["user_id", "month"])["amount_novusbank_currency"].sum()
 
     for label, mcc_set in [("essential_pct", essential_mcc), ("non_essential_pct", non_essential_mcc)]:
         amt = (
             card_tx[card_tx["mcc_group"].isin(mcc_set)]
-            .groupby(["user_id", "month"])["amount_n26_currency"].sum()
+            .groupby(["user_id", "month"])["amount_novusbank_currency"].sum()
         )
         pct = (amt / card_total).rename(label) # share spent by user for essential and non essential expenses
         data = data.merge(pct.reset_index(), on=["user_id", "month"], how="left")

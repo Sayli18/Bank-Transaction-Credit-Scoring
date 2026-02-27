@@ -41,7 +41,7 @@ def create_monthly_targets(df: pd.DataFrame) -> pd.DataFrame:
     # Aggregate incoming flows for each user for each month
     income = (
         df[df["direction"] == "In"]
-        .groupby(["user_id", "month"])["amount_n26_currency"]
+        .groupby(["user_id", "month"])["amount_novusbank_currency"]
         .sum()
         .rename("income")
     )
@@ -49,7 +49,7 @@ def create_monthly_targets(df: pd.DataFrame) -> pd.DataFrame:
     # Aggregate outgoing flows for each user for each month
     expense = (
         df[df["direction"] == "Out"]
-        .groupby(["user_id", "month"])["amount_n26_currency"]
+        .groupby(["user_id", "month"])["amount_novusbank_currency"]
         .sum()
         .rename("expenses")
     )
